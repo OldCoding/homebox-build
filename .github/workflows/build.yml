@@ -1,0 +1,185 @@
+name: Build
+
+env:
+  REGISTRY_IMAGE: xgheaven/homebox
+
+on:
+  # Click the repository Star button to trigger a build.
+  watch:
+    types: [started]
+  workflow_dispatch:
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: XGHeaven/homebox
+          ref: master
+      - name: Print env
+        run: |
+          corepack enable
+          echo "node version:" $(node -v)
+          echo "npm version:" $(npm -v)
+          echo "pnpm version:" $(pnpm -v)
+      - name: Bootstrap
+        run: |
+          make bootstrap-web
+      - name: Check frontend
+        run: |
+          cd web
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm format:check
+      - name: Check release routing
+        run: python3 script/test-release.py
+      - name: Build frontend assets
+        run: |
+          make build-web
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: build/static
+
+  build-binary:
+    name: build-${{ matrix.platform.file }}
+    runs-on: ${{ matrix.platform.runner }}
+    needs: build-web
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - runner: macos-latest
+            target: aarch64-apple-darwin
+            file: darwin-arm64
+          - runner: macos-latest
+            target: x86_64-apple-darwin
+            file: darwin-amd64
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            file: windows-amd64.exe
+          - runner: windows-latest
+            target: i686-pc-windows-msvc
+            file: windows-386.exe
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            file: linux-amd64
+          - runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            file: linux-arm64
+            tool: gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          - runner: ubuntu-latest
+            target: i686-unknown-linux-gnu
+            file: linux-386
+            tool: gcc-multilib
+          - runner: ubuntu-latest
+            target: armv7-unknown-linux-gnueabihf
+            file: linux-armv7
+            tool: gcc-arm-linux-gnueabihf
+          # musl targets are useful for OpenWrt/Alpine-style environments.
+          - runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            file: linux-amd64-musl
+            tool: musl-tools
+          - runner: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            file: linux-arm64-musl
+            tool: musl-tools clang llvm gcc-multilib
+          - runner: ubuntu-latest
+            target: i686-unknown-linux-musl
+            file: linux-386-musl
+            tool: musl-tools gcc-multilib
+          - runner: ubuntu-latest
+            target: armv7-unknown-linux-musleabihf
+            file: linux-armv7-musl
+            tool: clang llvm
+    env:
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: clang
+      AR_aarch64_unknown_linux_musl: llvm-ar
+      CC_i686_unknown_linux_musl: musl-gcc
+      CFLAGS_i686_unknown_linux_musl: "-m32"
+      CC_armv7_unknown_linux_musleabihf: clang
+      AR_armv7_unknown_linux_musleabihf: llvm-ar
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-Clink-self-contained=yes -Clinker=rust-lld"
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-Clink-self-contained=yes -Clinker=rust-lld"
+      CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS: "-Clink-self-contained=yes -Clinker=rust-lld"
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS: "-Clink-self-contained=yes -Clinker=rust-lld"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: XGHeaven/homebox
+          ref: master
+      - name: Print env
+        run: |
+          echo "rustc version:" $(rustc --version)
+          echo "cargo version:" $(cargo --version)
+          echo "rustup version:" $(rustup --version)
+      - name: Download Static files
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: build/static
+      - name: Install tool
+        if: matrix.platform.tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ${{ matrix.platform.tool }}
+      - name: Bootstrap
+        run: |
+          make bootstrap-server
+      - name: Build
+        run: make build-arch TARGET=${{ matrix.platform.target }} FILE=${{ matrix.platform.file }}
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebox-${{ matrix.platform.file }}
+          path: build/arch
+
+  release-tag:
+    runs-on: ubuntu-latest
+    needs: build-binary
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: XGHeaven/homebox
+          ref: master
+      - name: Download binary
+        uses: actions/download-artifact@v4
+        with:
+          pattern: homebox-*
+          path: build/arch
+          merge-multiple: true
+      - name: Read version and upload to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          VERSION=$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' server/Cargo.toml | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "Failed to read version from server/Cargo.toml"
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+          echo "Release version: ${TAG}"
+
+          # Create the release on the first run; update its assets on later Star events.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            mkdir -p build/pack
+            for file in build/arch/*; do
+              [ -f "$file" ] || continue
+              filename=$(basename "$file")
+              tar czf "build/pack/${filename}.tar.gz" -C build/arch "$filename"
+            done
+            gh release upload "$TAG" build/pack/*.tar.gz --clobber
+          else
+            make pack-arch TAG="$TAG"
+          fi
