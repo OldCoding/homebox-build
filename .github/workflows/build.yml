@@ -239,5 +239,19 @@ jobs:
             done
             gh release upload "$TAG" build/pack/*.tar.gz --clobber
           else
-            make pack-arch TAG="$TAG"
+          # 将上游 Tag 推送到自己的仓库
+          gh auth setup-git
+
+          TARGET_URL="https://github.com/${GH_REPO}.git"
+
+          # 目标仓库尚不存在该 Tag 时才推送，避免重复执行报错
+          if ! git ls-remote --exit-code "$TARGET_URL" "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Pushing tag ${TAG} to ${GH_REPO}"
+            git push "$TARGET_URL" "refs/tags/${TAG}:refs/tags/${TAG}"
+          else
+            echo "Tag ${TAG} already exists in ${GH_REPO}"
+          fi
+
+          # 执行原有打包和 Release 创建流程
+          make pack-arch TAG="$TAG"
           fi
