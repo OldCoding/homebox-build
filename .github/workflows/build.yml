@@ -194,6 +194,7 @@ jobs:
           repository: XGHeaven/homebox
           ref: master
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Download binary
         uses: actions/download-artifact@v4
@@ -241,6 +242,9 @@ jobs:
           else
           # 将上游 Tag 推送到自己的仓库
           gh auth setup-git
+
+          echo "Checking Git authentication..."
+          gh auth status
 
           TARGET_URL="https://github.com/${GH_REPO}.git"
 
