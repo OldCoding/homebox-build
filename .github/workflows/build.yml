@@ -87,7 +87,7 @@ jobs:
           - runner: ubuntu-latest
             target: aarch64-unknown-linux-musl
             file: linux-arm64-musl
-            tool: musl-tools clang llvm gcc-multilib
+            tool: musl-tools gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
           - runner: ubuntu-latest
             target: i686-unknown-linux-musl
             file: linux-386-musl
@@ -95,7 +95,7 @@ jobs:
           - runner: ubuntu-latest
             target: armv7-unknown-linux-musleabihf
             file: linux-armv7-musl
-            tool: clang llvm
+            tool: musl-tools gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf
     env:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
       CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
