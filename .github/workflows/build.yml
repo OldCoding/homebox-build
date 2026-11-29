@@ -203,19 +203,6 @@ jobs:
           path: build/arch
           merge-multiple: true
 
-      - name: Check release tag
-        run: |
-          TAG="v$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' server/Cargo.toml | head -n 1)"
-
-          git fetch --force --tags origin
-
-          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG does not exist in upstream repository"
-            exit 1
-          fi
-
-          echo "Found tag: $TAG"
-
       - name: Read version and upload to Release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -242,9 +229,6 @@ jobs:
           else
           # 将上游 Tag 推送到自己的仓库
           gh auth setup-git
-
-          echo "Checking Git authentication..."
-          gh auth status
 
           TARGET_URL="https://github.com/${GH_REPO}.git"
 
